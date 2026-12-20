@@ -1,16 +1,17 @@
 /*
- * SPDX-FileCopyrightText: 2025 NewPipe e.V. <https://newpipe-ev.de>
+ * SPDX-FileCopyrightText: 2025-2026 NewPipe e.V. <https://newpipe-ev.de>
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 plugins {
     alias(libs.plugins.google.protobuf) apply false
+    alias(libs.plugins.jetbrains.kotlin.jvm) apply false
 }
 
 allprojects {
     apply(plugin = "java-library")
 
-    version = "v0.27.0"
+    version = "v0.27.2"
 
     tasks.withType<JavaCompile> {
         options.encoding = Charsets.UTF_8.toString()

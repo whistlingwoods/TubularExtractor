@@ -32,7 +32,7 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle') }}
           restore-keys: ${{ runner.os }}-gradle
 
-        # See gradle file for difference between downloaders
+        # See DownloaderFactory for more info on downloader types.
       - name: Build and run Tests
         run: |
           downloader_type="${{ github.event.inputs.downloaderType || 'MOCK' }}"
@@ -46,6 +46,13 @@ jobs:
             --stacktrace \
             -Ddownloader=$downloader_type \
             -Dcom.google.protobuf.error_on_unsafe_pre22_gencode
+
+      - name: Check aggregated JavaDocs
+        if: always()
+        run: |
+          ./gradlew aggregatedJavadocs \
+            -Dorg.gradle.welcome=never \
+            --stacktrace
 
       - name: Upload test reports when failure occurs
         uses: actions/upload-artifact@v7
