@@ -32,6 +32,8 @@ import org.schabi.newpipe.extractor.utils.Utils;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 
@@ -164,7 +166,7 @@ public class YoutubeSearchExtractorTest {
 
     public static class RandomQueryNoMorePages extends DefaultSearchExtractorTest
         implements InitYoutubeTest {
-        private static final String QUERY = "UCO6AK";
+        private static final String QUERY = "UCO6OV!ev;.AK";
 
         @Override
         protected SearchExtractor createExtractor() throws Exception {
@@ -174,8 +176,8 @@ public class YoutubeSearchExtractorTest {
         @Override public StreamingService expectedService() { return YouTube; }
         @Override public String expectedName() { return QUERY; }
         @Override public String expectedId() { return QUERY; }
-        @Override public String expectedUrlContains() { return "youtube.com/results?search_query=" + QUERY; }
-        @Override public String expectedOriginalUrlContains() { return "youtube.com/results?search_query=" + QUERY; }
+        @Override public String expectedUrlContains() { return "youtube.com/results?search_query=" + URLEncoder.encode(QUERY, StandardCharsets.UTF_8); }
+        @Override public String expectedOriginalUrlContains() { return "youtube.com/results?search_query=" + URLEncoder.encode(QUERY, StandardCharsets.UTF_8); }
         @Override public String expectedSearchString() { return QUERY; }
         @Nullable @Override public String expectedSearchSuggestion() { return null; }
 
@@ -229,14 +231,12 @@ public class YoutubeSearchExtractorTest {
                     "COVID-19",
                     new Description(
                             "Get the latest information from the WHO about coronavirus.",
-                            Description.PLAIN_TEXT),
+                            Description.Type.PLAIN_TEXT),
                     Collections.singletonList(
                             new URL("https://www.who.int/emergencies/diseases/novel-coronavirus-2019")),
                     Collections.singletonList("Learn more")
             ));
         }
-        // testMoreRelatedItems is broken because a video has no duration shown
-        @Test @Override public void testMoreRelatedItems() { }
         @Override public StreamingService expectedService() { return YouTube; }
         @Override public String expectedName() { return QUERY; }
         @Override public String expectedId() { return QUERY; }
@@ -334,6 +334,56 @@ public class YoutubeSearchExtractorTest {
             super.testSearchSuggestion();
         }
     }
+
+    public static class MultipleUploader extends DefaultSearchExtractorTest implements InitYoutubeTest {
+        private static final String QUERY = "Nxk6aRHi664";
+
+        @Override
+        protected SearchExtractor createExtractor() throws Exception {
+            return YouTube.getSearchExtractor(QUERY, singletonList(VIDEOS), "");
+        }
+
+        @Override public StreamingService expectedService() { return YouTube; }
+        @Override public String expectedName() { return QUERY; }
+        @Override public String expectedId() { return QUERY; }
+        @Override public String expectedUrlContains() { return "youtube.com/results?search_query=" + QUERY; }
+        @Override public String expectedOriginalUrlContains() { return "youtube.com/results?search_query=" + QUERY; }
+        @Override public String expectedSearchString() { return QUERY; }
+        @Nullable @Override public String expectedSearchSuggestion() { return null; }
+        @Override public InfoItem.InfoType expectedInfoItemType() { return InfoItem.InfoType.STREAM; }
+
+        @Test
+        void testUploaderName() throws IOException, ExtractionException {
+            final List<InfoItem> items = extractor().getInitialPage().getItems();
+            assertEquals("Le Vortex - ARTE  and Thomas Gauthier",
+                ((StreamInfoItem) items.get(0)).getUploaderName());
+        }
+
+        @Test
+        void testUploaderUrl() throws IOException, ExtractionException {
+            final List<InfoItem> items = extractor().getInitialPage().getItems();
+            assertEquals("https://www.youtube.com/channel/UCZxLew-WXWm5dhRZBgEFl-Q",
+                ((StreamInfoItem) items.get(0)).getUploaderUrl());
+        }
+        @Test
+        void testUploaderAvatars() throws IOException, ExtractionException {
+            final List<InfoItem> items = extractor().getInitialPage().getItems();
+            assertNotNull(((StreamInfoItem) items.get(0)).getUploaderAvatars());
+        }
+
+        @Disabled("Irrelevant - sometimes suggestions show up, sometimes not")
+        @Override
+        public void testSearchSuggestion() throws Exception {
+            super.testSearchSuggestion();
+        }
+
+        @Disabled("Irrelevant - sometimes suggestions show up, sometimes not")
+        @Override
+        public void testMoreRelatedItems() throws Exception {
+            super.testMoreRelatedItems();
+        }
+    }
+
 
     public static class ShortFormContent extends DefaultSearchExtractorTest implements InitYoutubeTest {
         private static final String QUERY = "#shorts";

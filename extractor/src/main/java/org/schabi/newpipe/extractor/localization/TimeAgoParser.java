@@ -4,8 +4,7 @@ import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.timeago.PatternsHolder;
 import org.schabi.newpipe.extractor.utils.Parser;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -16,20 +15,7 @@ import java.util.regex.Pattern;
  */
 public class TimeAgoParser {
     private final PatternsHolder patternsHolder;
-    private final OffsetDateTime now;
-
-    /**
-     * Creates a helper to parse upload dates in the format '2 days ago'.
-     * <p>
-     * Instantiate a new {@link TimeAgoParser} every time you extract a new batch of items.
-     * </p>
-     *
-     * @param patternsHolder An object that holds the "time ago" patterns, special cases, and the
-     *                       language word separator.
-     */
-    public TimeAgoParser(final PatternsHolder patternsHolder) {
-        this(patternsHolder, OffsetDateTime.now(ZoneOffset.UTC));
-    }
+    private final LocalDateTime now;
 
     /**
      * Creates a helper to parse upload dates in the format '2 days ago'.
@@ -41,7 +27,7 @@ public class TimeAgoParser {
      *                       language word separator.
      * @param now            The current time
      */
-    public TimeAgoParser(final PatternsHolder patternsHolder, final OffsetDateTime now) {
+    public TimeAgoParser(final PatternsHolder patternsHolder, final LocalDateTime now) {
         this.patternsHolder = patternsHolder;
         this.now = now;
     }
@@ -57,7 +43,7 @@ public class TimeAgoParser {
      * @throws ParsingException if the time unit could not be recognized
      */
     public DateWrapper parse(final String textualDate) throws ParsingException {
-        for (final var caseUnitEntry : patternsHolder.specialCases().entrySet()) {
+        for (final var caseUnitEntry : patternsHolder.getSpecialCases().entrySet()) {
             final ChronoUnit chronoUnit = caseUnitEntry.getKey();
             for (final var caseMapToAmountEntry : caseUnitEntry.getValue().entrySet()) {
                 final String caseText = caseMapToAmountEntry.getKey();
@@ -97,17 +83,17 @@ public class TimeAgoParser {
             return true;
         }
 
-        if (patternsHolder.wordSeparator().isEmpty()) {
+        if (patternsHolder.getWordSeparator().isEmpty()) {
             return textualDate.toLowerCase().contains(agoPhrase.toLowerCase());
         }
 
         final String escapedPhrase = Pattern.quote(agoPhrase.toLowerCase());
-        final String escapedSeparator = patternsHolder.wordSeparator().equals(" ")
+        final String escapedSeparator = patternsHolder.getWordSeparator().equals(" ")
                 // From JDK8 → \h - Treat horizontal spaces as a normal one
                 // (non-breaking space, thin space, etc.)
                 // Also split the string on numbers to be able to parse strings like "2wk"
                 ? "[ \\t\\xA0\\u1680\\u180e\\u2000-\\u200a\\u202f\\u205f\\u3000\\d]"
-                : Pattern.quote(patternsHolder.wordSeparator());
+                : Pattern.quote(patternsHolder.getWordSeparator());
 
         // (^|separator)pattern($|separator)
         // Check if the pattern is surrounded by separators or start/end of the string.
@@ -118,34 +104,13 @@ public class TimeAgoParser {
     }
 
     private DateWrapper getResultFor(final int timeAgoAmount, final ChronoUnit chronoUnit) {
-        OffsetDateTime offsetDateTime = now;
-        boolean isApproximation = false;
-
-        switch (chronoUnit) {
-            case SECONDS:
-            case MINUTES:
-            case HOURS:
-                offsetDateTime = offsetDateTime.minus(timeAgoAmount, chronoUnit);
-                break;
-
-            case DAYS:
-            case WEEKS:
-            case MONTHS:
-                offsetDateTime = offsetDateTime.minus(timeAgoAmount, chronoUnit);
-                isApproximation = true;
-                break;
-
-            case YEARS:
+        final var localDateTime = chronoUnit == ChronoUnit.YEARS
                 // minusDays is needed to prevent `PrettyTime` from showing '12 months ago'.
-                offsetDateTime = offsetDateTime.minusYears(timeAgoAmount).minusDays(1);
-                isApproximation = true;
-                break;
-        }
-
-        if (isApproximation) {
-            offsetDateTime = offsetDateTime.truncatedTo(ChronoUnit.HOURS);
-        }
-
-        return new DateWrapper(offsetDateTime, isApproximation);
+                ? now.minusYears(timeAgoAmount).minusDays(1)
+                : now.minus(timeAgoAmount, chronoUnit);
+        final boolean isApproximate = chronoUnit.isDateBased();
+        final var resolvedDateTime =
+                isApproximate ? localDateTime.truncatedTo(ChronoUnit.DAYS) : localDateTime;
+        return new DateWrapper(resolvedDateTime, isApproximate);
     }
 }

@@ -12,17 +12,17 @@ import com.grack.nanojson.JsonParser;
 import com.grack.nanojson.JsonParserException;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
-import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 import org.schabi.newpipe.extractor.MultiInfoItemsCollector;
 import org.schabi.newpipe.extractor.Image;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.channel.ChannelInfoItemsCollector;
 import org.schabi.newpipe.extractor.downloader.Downloader;
-import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
+import org.schabi.newpipe.extractor.exceptions.HttpResponseException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
+import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.services.soundcloud.extractors.SoundcloudChannelInfoItemExtractor;
 import org.schabi.newpipe.extractor.services.soundcloud.extractors.SoundcloudPlaylistInfoItemExtractor;
 import org.schabi.newpipe.extractor.services.soundcloud.extractors.SoundcloudLikesInfoItemExtractor;
@@ -104,8 +104,9 @@ public final class SoundcloudParsingHelper {
 
         final Downloader dl = NewPipe.getDownloader();
 
-        final Response download = dl.get("https://soundcloud.com");
-        final String responseBody = download.responseBody();
+        final String responseBody = dl.get("https://soundcloud.com")
+                                      .ensureSuccessResponseCode()
+                                      .responseBody();
         final String clientIdPattern = ",client_id:\"(.*?)\"";
 
         final Document doc = Jsoup.parse(responseBody);
@@ -116,11 +117,12 @@ public final class SoundcloudParsingHelper {
 
         final var headers = Map.of("Range", List.of("bytes=0-50000"));
 
-        for (final Element element : possibleScripts) {
+        for (final var element : possibleScripts) {
             final String srcUrl = element.attr("src");
             if (!isNullOrEmpty(srcUrl)) {
                 try {
                     clientId = Parser.matchGroup1(clientIdPattern, dl.get(srcUrl, headers)
+                            .ensureSuccessResponseCode()
                             .responseBody());
                     return clientId;
                 } catch (final RegexException ignored) {
@@ -133,26 +135,28 @@ public final class SoundcloudParsingHelper {
         throw new ExtractionException("Couldn't extract client id");
     }
 
-    public static OffsetDateTime parseDateFrom(final String textualUploadDate)
-            throws ParsingException {
+    @Nullable
+    public static DateWrapper parseDate(final String uploadDate) throws ParsingException {
         try {
-            return OffsetDateTime.parse(textualUploadDate);
-        } catch (final DateTimeParseException e1) {
+            return DateWrapper.fromInstant(uploadDate);
+        } catch (final DateTimeParseException e) {
             try {
-                return OffsetDateTime.parse(textualUploadDate, DateTimeFormatter
-                        .ofPattern("yyyy/MM/dd HH:mm:ss +0000"));
-            } catch (final DateTimeParseException e2) {
-                throw new ParsingException("Could not parse date: \"" + textualUploadDate + "\""
-                        + ", " + e1.getMessage(), e2);
+                return new DateWrapper(OffsetDateTime.parse(uploadDate,
+                        DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss +0000")));
+            } catch (final DateTimeParseException e1) {
+                e1.addSuppressed(e);
+                throw new ParsingException("Could not parse date: \"" + uploadDate + "\"", e1);
             }
         }
     }
 
+     // CHECKSTYLE:OFF
     /**
-     * Call the endpoint "/resolve" of the API.<p>
+     * Call the endpoint "/resolve" of the API.
      * <p>
-     * See https://developers.soundcloud.com/docs/api/reference#resolve
+     * See <a href="https://web.archive.org/web/20170804051146/https://developers.soundcloud.com/docs/api/reference#resolve">docs</a>
      */
+     // CHECKSTYLE:ON
     public static JsonObject resolveFor(@Nonnull final Downloader downloader, final String url)
             throws IOException, ExtractionException {
         final String apiUrl = SOUNDCLOUD_API_V2_URL + "resolve"
@@ -161,7 +165,8 @@ public final class SoundcloudParsingHelper {
 
         try {
             final String response = downloader.get(apiUrl, SoundCloud.getLocalization())
-                    .responseBody();
+                                              .ensureSuccessResponseCode()
+                                              .responseBody();
             return JsonParser.object().from(response);
         } catch (final JsonParserException e) {
             throw new ParsingException("Could not parse json response", e);
@@ -175,12 +180,13 @@ public final class SoundcloudParsingHelper {
      * @return the url resolved
      */
     public static String resolveUrlWithEmbedPlayer(final String apiUrl) throws IOException,
-            ReCaptchaException {
+        ReCaptchaException, HttpResponseException {
 
-        final String response = NewPipe.getDownloader().get("https://w.soundcloud.com/player/?url="
-                + Utils.encodeUrlUtf8(apiUrl), SoundCloud.getLocalization()).responseBody();
-
-        return Jsoup.parse(response).select("link[rel=\"canonical\"]").first()
+        final var response = NewPipe.getDownloader().get("https://w.soundcloud.com/player/?url="
+                + Utils.encodeUrlUtf8(apiUrl), SoundCloud.getLocalization());
+        response.ensureSuccessResponseCode();
+        final var responseBody = response.responseBody();
+        return Jsoup.parse(responseBody).select("link[rel=\"canonical\"]").first()
                 .attr("abs:href");
     }
 
@@ -197,7 +203,14 @@ public final class SoundcloudParsingHelper {
 
         if (ON_URL_PATTERN.matcher(fixedUrl).find()) {
             try {
-                fixedUrl = NewPipe.getDownloader().head(fixedUrl).latestUrl();
+                fixedUrl = NewPipe.getDownloader()
+                                  .head(fixedUrl)
+                                  .throwIfServerError()
+                                  .latestUrl();
+                // Soundcloud returns HTTP 403 but it still redirects,
+                // so can get the redirected url via latestUrl regardless.
+                // This why only throw for 5xx and not 4xx.
+
                 // remove tracking params which are in the query string
                 fixedUrl = fixedUrl.split("\\?")[0];
             } catch (final ExtractionException e) {
@@ -224,9 +237,13 @@ public final class SoundcloudParsingHelper {
             final String widgetUrl = "https://api-widget.soundcloud.com/resolve?url="
                     + Utils.encodeUrlUtf8(url.toString())
                     + "&format=json&client_id=" + SoundcloudParsingHelper.clientId();
-            final String response = NewPipe.getDownloader().get(widgetUrl,
-                    SoundCloud.getLocalization()).responseBody();
-            final JsonObject o = JsonParser.object().from(response);
+
+            final var responseBody = NewPipe.getDownloader()
+                                            .get(widgetUrl, SoundCloud.getLocalization())
+                                            .ensureSuccessResponseCode()
+                                            .responseBody();
+
+            final JsonObject o = JsonParser.object().from(responseBody);
             return String.valueOf(JsonUtils.getValue(o, "id"));
         } catch (final JsonParserException e) {
             throw new ParsingException("Could not parse JSON response", e);
@@ -239,16 +256,16 @@ public final class SoundcloudParsingHelper {
     /**
      * Fetch the users from the given API and commit each of them to the collector.
      * <p>
-     * This differ from {@link #getUsersFromApi(ChannelInfoItemsCollector, String)} in the sense
+     * This differs from {@link #getUsersFromApi(ChannelInfoItemsCollector, String)} in the sense
      * that they will always get MIN_ITEMS or more.
      *
-     * @param minItems the method will return only when it have extracted that many items
+     * @param minItems the method will return only when it has extracted this many items
      *                 (equal or more)
      */
     public static String getUsersFromApiMinItems(final int minItems,
                                                  final ChannelInfoItemsCollector collector,
                                                  final String apiUrl) throws IOException,
-            ReCaptchaException, ParsingException {
+            ReCaptchaException, ParsingException, HttpResponseException {
         String nextPageUrl = SoundcloudParsingHelper.getUsersFromApi(collector, apiUrl);
 
         while (!nextPageUrl.isEmpty() && collector.getItems().size() < minItems) {
@@ -261,14 +278,16 @@ public final class SoundcloudParsingHelper {
     /**
      * Fetch the user items from the given API and commit each of them to the collector.
      *
-     * @return the next streams url, empty if don't have
+     * @return the next stream's url, empty if don't have
      */
     @Nonnull
     public static String getUsersFromApi(final ChannelInfoItemsCollector collector,
-                                         final String apiUrl) throws IOException,
-            ReCaptchaException, ParsingException {
-        final String response = NewPipe.getDownloader().get(apiUrl, SoundCloud.getLocalization())
-                .responseBody();
+                                         final String apiUrl)
+        throws IOException, ReCaptchaException, ParsingException, HttpResponseException {
+        final String response = NewPipe.getDownloader()
+                                       .get(apiUrl, SoundCloud.getLocalization())
+                                       .ensureSuccessResponseCode()
+                                       .responseBody();
         final JsonObject responseObject;
 
         try {
@@ -291,16 +310,16 @@ public final class SoundcloudParsingHelper {
     /**
      * Fetch the streams from the given API and commit each of them to the collector.
      * <p>
-     * This differ from {@link #getStreamsFromApi(StreamInfoItemsCollector, String)} in the sense
+     * This differs from {@link #getStreamsFromApi(StreamInfoItemsCollector, String)} in the sense
      * that they will always get MIN_ITEMS or more items.
      *
-     * @param minItems the method will return only when it have extracted that many items
+     * @param minItems the method will return only when it has extracted this many items
      *                 (equal or more)
      */
     public static String getStreamsFromApiMinItems(final int minItems,
                                                    final StreamInfoItemsCollector collector,
-                                                   final String apiUrl) throws IOException,
-            ReCaptchaException, ParsingException {
+                                                   final String apiUrl)
+        throws IOException, ReCaptchaException, ParsingException, HttpResponseException {
         String nextPageUrl = SoundcloudParsingHelper.getStreamsFromApi(collector, apiUrl);
 
         while (!nextPageUrl.isEmpty() && collector.getItems().size() < minItems) {
@@ -318,18 +337,16 @@ public final class SoundcloudParsingHelper {
     @Nonnull
     public static String getStreamsFromApi(final StreamInfoItemsCollector collector,
                                            final String apiUrl,
-                                           final boolean charts) throws IOException,
-            ReCaptchaException, ParsingException {
-        final Response response = NewPipe.getDownloader().get(apiUrl, SoundCloud
-                .getLocalization());
-        if (response.responseCode() >= 400) {
-            throw new IOException("Could not get streams from API, HTTP " + response
-                    .responseCode());
-        }
+                                           final boolean charts)
+        throws IOException, ReCaptchaException, ParsingException, HttpResponseException {
+        final String responseBody = NewPipe.getDownloader()
+                                           .get(apiUrl, SoundCloud.getLocalization())
+                                           .ensureResponseCodeIsNotError()
+                                           .responseBody();
 
         final JsonObject responseObject;
         try {
-            responseObject = JsonParser.object().from(response.responseBody());
+            responseObject = JsonParser.object().from(responseBody);
         } catch (final JsonParserException e) {
             throw new ParsingException("Could not parse json response", e);
         }
@@ -360,31 +377,28 @@ public final class SoundcloudParsingHelper {
     }
 
     public static String getStreamsFromApi(final StreamInfoItemsCollector collector,
-                                           final String apiUrl) throws ReCaptchaException,
-            ParsingException, IOException {
+                                           final String apiUrl)
+        throws ReCaptchaException, ParsingException, IOException, HttpResponseException {
         return getStreamsFromApi(collector, apiUrl, false);
     }
 
     public static String getInfoItemsFromApi(final MultiInfoItemsCollector collector,
-                                             final String apiUrl) throws ReCaptchaException,
-            ParsingException, IOException {
-        final Response response = NewPipe.getDownloader().get(apiUrl, SoundCloud.getLocalization());
-        if (response.responseCode() >= 400) {
-            throw new IOException("Could not get streams from API, HTTP "
-                    + response.responseCode());
-        }
+                                             final String apiUrl)
+        throws ReCaptchaException, ParsingException, IOException, HttpResponseException {
+        final String responseBody = NewPipe.getDownloader()
+                                           .get(apiUrl, SoundCloud.getLocalization())
+                                           .ensureResponseCodeIsNotError()
+                                           .responseBody();
 
         final JsonObject responseObject;
         try {
-            responseObject = JsonParser.object().from(response.responseBody());
+            responseObject = JsonParser.object().from(responseBody);
         } catch (final JsonParserException e) {
             throw new ParsingException("Could not parse json response", e);
         }
 
         responseObject.getArray("collection")
-                .stream()
-                .filter(JsonObject.class::isInstance)
-                .map(JsonObject.class::cast)
+                .streamAsJsonObjects()
                 .forEach(searchResult -> {
                     final String kind = searchResult.getString("kind", "");
                     switch (kind) {
